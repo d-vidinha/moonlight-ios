@@ -6,6 +6,14 @@ on:
       display_name:
         description: Nom affiché sur l'Apple TV
         default: Moonlight Gyro
+      runner:
+        description: Machine GitHub
+        type: choice
+        options:
+          - xcode-27
+          - macos-26
+          - macos-latest
+        default: xcode-27
 
 permissions:
   contents: read
@@ -13,13 +21,19 @@ permissions:
 jobs:
   build:
     name: Build tvOS IPA
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           submodules: recursive
+
+      - name: Select Xcode
+        run: |
+          xc=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xc" ]; then sudo xcode-select -s "$xc"; fi
+          xcodebuild -version
 
       - name: Download dependencies
         run: python3 setup-deps.py
