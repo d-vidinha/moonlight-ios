@@ -1,0 +1,58 @@
+name: tvOS sideload
+
+on:
+  workflow_dispatch:
+    inputs:
+      display_name:
+        description: Nom affiché sur l'Apple TV
+        default: Moonlight Gyro
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build tvOS IPA
+    runs-on: xcode-27
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Download dependencies
+        run: python3 setup-deps.py
+
+      - name: Download tvOS platform
+        run: xcodebuild -downloadPlatform tvOS
+
+      - name: Archive
+        run: |
+          xcodebuild archive \
+            -project Moonlight.xcodeproj \
+            -scheme "Moonlight TV" \
+            -configuration Release \
+            -sdk appletvos \
+            -destination generic/platform=tvOS \
+            -archivePath "$RUNNER_TEMP/Moonlight.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+
+      - name: Build IPA
+        env:
+          DISPLAY_NAME: ${{ inputs.display_name }}
+        run: |
+          app=$(find "$RUNNER_TEMP/Moonlight.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $DISPLAY_NAME" "$app/Info.plist" \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $DISPLAY_NAME" "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$GITHUB_WORKSPACE/Moonlight-tvOS-${{ github.run_number }}.ipa" Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: Moonlight-tvOS
+          path: Moonlight-tvOS-*.ipa
