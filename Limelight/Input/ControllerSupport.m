@@ -118,12 +118,12 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
                         }
                         controller.lastAccelSample = accelSample;
                         
-                        // Convert g to m/s^2
+                        // g to m/s^2, same axis order as the gyro
                         LiSendControllerMotionEvent((uint8_t)controllerNumber,
                                                     LI_MOTION_TYPE_ACCEL,
                                                     accelSample.x * -9.80665f,
-                                                    accelSample.y * -9.80665f,
-                                                    accelSample.z * -9.80665f);
+                                                    accelSample.z * -9.80665f,
+                                                    accelSample.y * 9.80665f);
                     }];
                 });
             }
