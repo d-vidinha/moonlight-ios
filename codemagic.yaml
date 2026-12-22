@@ -1,0 +1,35 @@
+workflows:
+  tvos-sideload:
+    name: tvOS sideload
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Dependencies
+        script: |
+          git submodule update --init --recursive
+          python3 setup-deps.py
+      - name: tvOS platform
+        script: xcodebuild -downloadPlatform tvOS
+      - name: Archive
+        script: |
+          xcodebuild archive \
+            -project Moonlight.xcodeproj \
+            -scheme "Moonlight TV" \
+            -configuration Release \
+            -sdk appletvos \
+            -destination generic/platform=tvOS \
+            -archivePath "$CM_BUILD_DIR/build/Moonlight.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: IPA
+        script: |
+          app=$(find "$CM_BUILD_DIR/build/Moonlight.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -1)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Moonlight Gyro" "$app/Info.plist"
+          mkdir -p "$CM_BUILD_DIR/build/ipa/Payload"
+          cp -R "$app" "$CM_BUILD_DIR/build/ipa/Payload/"
+          cd "$CM_BUILD_DIR/build/ipa"
+          zip -qry "$CM_BUILD_DIR/Moonlight-tvOS.ipa" Payload
+    artifacts:
+      - Moonlight-tvOS.ipa
