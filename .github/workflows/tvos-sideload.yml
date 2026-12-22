@@ -13,6 +13,7 @@ on:
           - xcode-27
           - macos-26
           - macos-latest
+          - macos-15-intel
         default: xcode-27
 
 permissions:
