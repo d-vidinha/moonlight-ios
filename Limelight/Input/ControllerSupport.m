@@ -9,6 +9,8 @@
 #import "ControllerSupport.h"
 #import "Controller.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #import "OnScreenControls.h"
 
 #import "DataManager.h"
@@ -85,6 +87,46 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     [controller.rightTriggerMotor setMotorAmplitude:rightTrigger];
 }
 
+-(void) sendMotionSample:(Controller*)controller motion:(GCMotion*)motion
+{
+    CFTimeInterval now = CACurrentMediaTime();
+
+    // never more often than the host asked for, on average
+    uint16_t accelRate = controller.accelReportRateHz;
+    if (accelRate && now >= controller.nextAccelSendTime) {
+        GCAcceleration accelSample = motion.acceleration;
+        GCAcceleration lastAccelSample = controller.lastAccelSample;
+        if (memcmp(&accelSample, &lastAccelSample, sizeof(accelSample)) != 0) {
+            controller.lastAccelSample = accelSample;
+            controller.nextAccelSendTime = MAX(controller.nextAccelSendTime + 1.0 / accelRate, now - 1.0 / accelRate);
+
+            // g to m/s^2, same axis order as the gyro
+            LiSendControllerMotionEvent(controller.motionControllerNumber,
+                                        LI_MOTION_TYPE_ACCEL,
+                                        accelSample.x * -9.80665f,
+                                        accelSample.z * -9.80665f,
+                                        accelSample.y * 9.80665f);
+        }
+    }
+
+    uint16_t gyroRate = controller.gyroReportRateHz;
+    if (gyroRate && motion.hasRotationRate && now >= controller.nextGyroSendTime) {
+        GCRotationRate gyroSample = motion.rotationRate;
+        GCRotationRate lastGyroSample = controller.lastGyroSample;
+        if (memcmp(&gyroSample, &lastGyroSample, sizeof(gyroSample)) != 0) {
+            controller.lastGyroSample = gyroSample;
+            controller.nextGyroSendTime = MAX(controller.nextGyroSendTime + 1.0 / gyroRate, now - 1.0 / gyroRate);
+
+            // rad/s to deg/s
+            LiSendControllerMotionEvent(controller.motionControllerNumber,
+                                        LI_MOTION_TYPE_GYRO,
+                                        gyroSample.x * 57.2957795f,
+                                        gyroSample.z * 57.2957795f,
+                                        gyroSample.y * -57.2957795f);
+        }
+    }
+}
+
 - (void) setMotionEventState:(uint16_t)controllerNumber motionType:(uint8_t)motionType reportRateHz:(uint16_t)reportRateHz
 {
     Controller* controller = [_controllers objectForKey:[NSNumber numberWithInteger:controllerNumber]];
@@ -99,76 +141,47 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
     }
     
     switch (motionType) {
-        case LI_MOTION_TYPE_ACCEL:
-            [controller.accelTimer invalidate];
-            controller.accelTimer = nil;
-                                                            
-            if (reportRateHz) {
-                // Reset the last motion sample
-                GCAcceleration emptyAccelSample = {};
-                controller.lastAccelSample = emptyAccelSample;
-                
-                dispatch_sync(dispatch_get_main_queue(), ^{
-                    controller.accelTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / reportRateHz repeats:YES block:^(NSTimer *timer) {
-                        // Don't send duplicate samples
-                        GCAcceleration lastAccelSample = controller.lastAccelSample;
-                        GCAcceleration accelSample = controller.gamepad.motion.acceleration;
-                        if (memcmp(&accelSample, &lastAccelSample, sizeof(accelSample)) == 0) {
-                            return;
-                        }
-                        controller.lastAccelSample = accelSample;
-                        
-                        // g to m/s^2, same axis order as the gyro
-                        LiSendControllerMotionEvent((uint8_t)controllerNumber,
-                                                    LI_MOTION_TYPE_ACCEL,
-                                                    accelSample.x * -9.80665f,
-                                                    accelSample.z * -9.80665f,
-                                                    accelSample.y * 9.80665f);
-                    }];
-                });
-            }
+        case LI_MOTION_TYPE_ACCEL: {
+            GCAcceleration emptyAccelSample = {};
+            controller.lastAccelSample = emptyAccelSample;
+            controller.nextAccelSendTime = 0;
+            controller.accelReportRateHz = reportRateHz;
             break;
+        }
             
-        case LI_MOTION_TYPE_GYRO:
-            [controller.gyroTimer invalidate];
-            controller.gyroTimer = nil;
-            
-            if (reportRateHz && controller.gamepad.motion.hasRotationRate) {
-                // Reset the last motion sample
-                GCRotationRate emptyGyroSample = {};
-                controller.lastGyroSample = emptyGyroSample;
-                
-                dispatch_sync(dispatch_get_main_queue(), ^{
-                    controller.gyroTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 / reportRateHz repeats:YES block:^(NSTimer *timer) {
-                        // Don't send duplicate samples
-                        GCRotationRate lastGyroSample = controller.lastGyroSample;
-                        GCRotationRate gyroSample = controller.gamepad.motion.rotationRate;
-                        if (memcmp(&gyroSample, &lastGyroSample, sizeof(gyroSample)) == 0) {
-                            return;
-                        }
-                        controller.lastGyroSample = gyroSample;
-                        
-                        // Convert rad/s to deg/s
-                        LiSendControllerMotionEvent((uint8_t)controllerNumber,
-                                                    LI_MOTION_TYPE_GYRO,
-                                                    gyroSample.x * 57.2957795f,
-                                                    gyroSample.z * 57.2957795f,
-                                                    gyroSample.y * -57.2957795f);
-                    }];
-                });
-            }
+        case LI_MOTION_TYPE_GYRO: {
+            GCRotationRate emptyGyroSample = {};
+            controller.lastGyroSample = emptyGyroSample;
+            controller.nextGyroSendTime = 0;
+            controller.gyroReportRateHz = controller.gamepad.motion.hasRotationRate ? reportRateHz : 0;
             break;
+        }
     }
     
-    // Set the motion sensor state if they require manual activation
-    if (controller.gamepad.motion.sensorsRequireManualActivation) {
-        if (controller.gyroTimer || controller.accelTimer) {
-            controller.gamepad.motion.sensorsActive = YES;
+    controller.motionControllerNumber = (uint8_t)controllerNumber;
+    BOOL wantsMotion = controller.accelReportRateHz != 0 || controller.gyroReportRateHz != 0;
+    
+    // each new sensor reading is sent as soon as the controller reports it
+    __weak __typeof__(self) weakSelf = self;
+    __weak Controller* weakController = controller;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (wantsMotion) {
+            controller.gamepad.motion.valueChangedHandler = ^(GCMotion *motion) {
+                Controller* strongController = weakController;
+                if (strongController != nil) {
+                    [weakSelf sendMotionSample:strongController motion:motion];
+                }
+            };
         }
         else {
-            controller.gamepad.motion.sensorsActive = NO;
+            controller.gamepad.motion.valueChangedHandler = nil;
         }
-    }
+        
+        // Set the motion sensor state if they require manual activation
+        if (controller.gamepad.motion.sensorsRequireManualActivation) {
+            controller.gamepad.motion.sensorsActive = wantsMotion;
+        }
+    });
 }
 
 -(void) setControllerLed:(uint16_t)controllerNumber r:(uint8_t)r g:(uint8_t)g b:(uint8_t)b {
@@ -408,9 +421,12 @@ static const double MOUSE_SPEED_DIVISOR = 1.25;
 
 -(void) cleanupControllerMotion:(Controller*) controller
 {
-    // Stop sensor sampling timers
-    [controller.gyroTimer invalidate];
-    [controller.accelTimer invalidate];
+    // stop sending sensor readings
+    controller.accelReportRateHz = 0;
+    controller.gyroReportRateHz = 0;
+    if (controller.gamepad && controller.gamepad.motion) {
+        controller.gamepad.motion.valueChangedHandler = nil;
+    }
     
     // Disable motion sensors if they require manual activation
     if (controller.gamepad && controller.gamepad.motion && controller.gamepad.motion.sensorsRequireManualActivation) {

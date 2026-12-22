@@ -38,9 +38,12 @@ typedef struct {
 @property (nonatomic)                   HapticContext* _Nullable leftTriggerMotor;
 @property (nonatomic)                   HapticContext* _Nullable rightTriggerMotor;
 
-@property (nonatomic)                   NSTimer* _Nullable accelTimer;
+@property (nonatomic)                   uint8_t motionControllerNumber;
+@property (nonatomic)                   uint16_t accelReportRateHz;
+@property (nonatomic)                   CFTimeInterval nextAccelSendTime;
 @property (nonatomic)                   GCAcceleration lastAccelSample;
-@property (nonatomic)                   NSTimer* _Nullable gyroTimer;
+@property (nonatomic)                   uint16_t gyroReportRateHz;
+@property (nonatomic)                   CFTimeInterval nextGyroSendTime;
 @property (nonatomic)                   GCRotationRate lastGyroSample;
 
 @property (nonatomic)                   NSTimer* _Nullable batteryTimer;
